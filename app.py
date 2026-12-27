@@ -7,6 +7,7 @@ from urllib.parse import quote
 import httpx, qrcode
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 ROOT=Path(__file__).resolve().parent
@@ -44,6 +45,23 @@ def _session_secret():
 SESSION_SECRET=_session_secret()
 ser=URLSafeTimedSerializer(SESSION_SECRET,salt='admin')
 app=FastAPI(title='Immich Upload Gateway')
+app.mount('/branding', StaticFiles(directory=str(Path(__file__).resolve().parent / 'branding')), name='branding')
+
+def branding_kind(kind):
+    return kind if kind in ('personal', 'work', 'admin') else 'personal'
+
+def branding_head(kind):
+    prefix = '/branding/' + branding_kind(kind)
+    return ('<link rel="icon" type="image/x-icon" href="'+prefix+'/favicon.ico?v=20261227">'
+            '<link rel="icon" type="image/png" sizes="32x32" href="'+prefix+'/icon-32.png?v=20261227">'
+            '<link rel="apple-touch-icon" sizes="180x180" href="'+prefix+'/icon-180.png?v=20261227">')
+
+def branding_art(kind):
+    prefix = '/branding/' + branding_kind(kind)
+    return ('<img src="'+prefix+'/icon-128.png?v=20261227" alt="" aria-hidden="true" '
+            'style="display:inline-block;width:1.5em;height:1.5em;object-fit:contain;vertical-align:-.3em;'
+            'margin-right:.35em;border-radius:.24em">')
+
 
 DEFAULT={
     'schema_version':2,
@@ -461,13 +479,14 @@ void initialise();
 
 
 def portal_page(slug,p):
+    icon_kind = "work" if slug == "work" else "personal"
     friendly=p.get('design')=='friendly'; accent=p.get('accent','#7c3aed')
     name=html.escape(str(p.get('name','Upload')))
     subtitle=html.escape(str(p.get('subtitle','')))
     extra='.card{border-radius:28px}.box{border-radius:22px;padding:20px;background:#f8fafc}' if friendly else '.card{border-radius:8px}.box{border:1px solid #d1d5db;padding:20px}'
     if friendly:
         extra+='body{background:linear-gradient(150deg,#fff7ed,#f5f3ff,#eff6ff)}@media(prefers-color-scheme:dark){body{background:linear-gradient(150deg,#201611,#171426,#0d1726)}.box{background:#101722}}'
-    return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{accent}"><title>{name}</title><style>{BASE}{extra}{CAMERA_CSS}.btn,.file-fill{{background:{accent}}}</style></head><body><main class="wrap"><section class="card"><h1>{name}</h1><p class="muted">{subtitle}</p><div class="box">{CAMERA_HTML}<input id="f" type="file" multiple accept="image/*,video/*,.dng,.nef,.cr2,.cr3,.arw,.raf,.mkv,.avi"><button id="b" class="btn">Upload files</button><div id="files" class="file-list" aria-live="polite"></div><div id="s" class="status" aria-live="polite"></div></div><p class="muted" style="font-size:.85rem">Original files are uploaded without recompression.</p></section></main><script>
+    return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{accent}"><title>{name}</title>{branding_head(icon_kind)}<style>{BASE}{extra}{CAMERA_CSS}.btn,.file-fill{{background:{accent}}}</style></head><body><main class="wrap"><section class="card"><h1>{branding_art(icon_kind)}{name}</h1><p class="muted">{subtitle}</p><div class="box">{CAMERA_HTML}<input id="f" type="file" multiple accept="image/*,video/*,.dng,.nef,.cr2,.cr3,.arw,.raf,.mkv,.avi"><button id="b" class="btn">Upload files</button><div id="files" class="file-list" aria-live="polite"></div><div id="s" class="status" aria-live="polite"></div></div><p class="muted" style="font-size:.85rem">Original files are uploaded without recompression.</p></section></main><script>
 const slug={json.dumps(slug)},tok={json.dumps(p.get('upload_token',''))};const f=document.getElementById('f'),b=document.getElementById('b'),s=document.getElementById('s'),files=document.getElementById('files');let items=[],running=false;
 function size(n){{if(n<1024)return `${{n}} B`;if(n<1048576)return `${{(n/1024).toFixed(1)}} KB`;return `${{(n/1048576).toFixed(1)}} MB`}}
 function setItem(item,state,label,percent,reason=''){{item.status=state;item.state.textContent=label;item.state.className='file-state '+(state==='uploaded'?'ok':state==='fallback'?'warn':state==='failed'?'bad':'');item.fill.style.width=`${{percent}}%`;item.reason.textContent=reason;item.reason.style.display=reason?'block':'none';item.reason.className='file-reason '+(state==='failed'?'bad':'warn');item.retry.style.display=state==='failed'?'inline-block':'none';item.retry.disabled=false}}
@@ -495,9 +514,9 @@ def admin_page(c,msg=''):
         url=portal_public_url(c,slug,p)
         cards+=f'''<section class="panel"><h2>{e(p.get('name',slug))}</h2><p class="muted">/{e(slug)}</p><label><input style="width:auto" type="checkbox" name="{e(slug)}_enabled" {'checked' if p.get('enabled') else ''}> Enabled</label><label>Name</label><input name="{e(slug)}_name" value="{e(p.get('name',''))}"><label>Subtitle</label><input name="{e(slug)}_subtitle" value="{e(p.get('subtitle',''))}"><label>Custom domains <span class="muted">(comma separated, no https://)</span></label><input name="{e(slug)}_domains" value="{e(domains)}" placeholder="wedding.ad53app.com"><label>Design</label><select name="{e(slug)}_design"><option value="industrial" {'selected' if p.get('design')=='industrial' else ''}>Industrial</option><option value="friendly" {'selected' if p.get('design')=='friendly' else ''}>Friendly</option></select><label>Accent</label><input type="color" name="{e(slug)}_accent" value="{e(p.get('accent','#7c3aed'))}"><label>Immich API key <span class="muted">(leave blank to keep current)</span></label><input type="password" name="{e(slug)}_api_key" placeholder="Current key is hidden"><label>Upload token</label><input name="{e(slug)}_upload_token" value="{e(p.get('upload_token',''))}"><label>Fallback path</label><input name="{e(slug)}_fallback_dir" value="{e(p.get('fallback_dir',''))}"><p class="muted">Public URL: {e(url)}</p><div class="actions"><button type="button" onclick="regen('{e(slug)}')">New token</button><a class="button" target="_blank" href="{e(url)}">Open portal</a><a class="button" target="_blank" href="/admin/qr/{e(slug)}" onclick="qrLink(this,'{e(slug)}')">QR code</a><button class="danger" type="submit" form="delete-{e(slug)}">Delete</button></div></section>'''
         cards+=f'''<form id="delete-{e(slug)}" method="post" action="/admin/delete/{e(slug)}" onsubmit="return confirm('Delete portal {e(slug)}? Existing uploaded files are not deleted.')"></form>'''
-    return f'''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>{ACSS}</style></head><body><main class="shell"><div class="top"><h1>Immich Upload Gateway</h1><span class="muted">v{VERSION}</span></div>{nav()}{f'<p class="ok">{e(msg)}</p>' if msg else ''}<form method="post" action="/admin/save"><div class="grid"><section class="panel full"><h2>Global</h2><label>Immich URL</label><input name="immich_url" value="{e(c.get('immich_url',''))}"><label>Fallback public gateway URL</label><input name="public_base_url" value="{e(c.get('public_base_url',''))}"><p class="muted">Custom portal domains override this URL for QR codes and portal links.</p></section>{cards}<section class="panel full"><button class="primary">Save settings</button></section></div></form><section class="panel" style="margin-top:17px"><h2>Add portal</h2><form method="post" action="/admin/add"><label>Portal ID</label><input name="slug" placeholder="smith-wedding" required><label>Name</label><input name="name" placeholder="Smith Wedding" required><label>Custom domain (optional)</label><input name="domain" placeholder="smith.ad53app.com"><button style="margin-top:12px">Add portal</button></form></section><script>function regen(s){{let a=new Uint8Array(24);crypto.getRandomValues(a);document.querySelector(`[name="${{s}}_upload_token"]`).value=[...a].map(x=>x.toString(16).padStart(2,'0')).join('')}}function qrLink(el,s){{let domain=document.querySelector(`[name="${{s}}_domains"]`).value.split(',')[0].trim();el.href=`/admin/qr/${{encodeURIComponent(s)}}${{domain?'?domain='+encodeURIComponent(domain):''}}`}}</script></main></body></html>'''
+    return f'''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Immich Upload Gateway · Admin</title>{branding_head("admin")}<style>{ACSS}</style></head><body><main class="shell"><div class="top"><h1>{branding_art("admin")}Immich Upload Gateway</h1><span class="muted">v{VERSION}</span></div>{nav()}{f'<p class="ok">{e(msg)}</p>' if msg else ''}<form method="post" action="/admin/save"><div class="grid"><section class="panel full"><h2>Global</h2><label>Immich URL</label><input name="immich_url" value="{e(c.get('immich_url',''))}"><label>Fallback public gateway URL</label><input name="public_base_url" value="{e(c.get('public_base_url',''))}"><p class="muted">Custom portal domains override this URL for QR codes and portal links.</p></section>{cards}<section class="panel full"><button class="primary">Save settings</button></section></div></form><section class="panel" style="margin-top:17px"><h2>Add portal</h2><form method="post" action="/admin/add"><label>Portal ID</label><input name="slug" placeholder="smith-wedding" required><label>Name</label><input name="name" placeholder="Smith Wedding" required><label>Custom domain (optional)</label><input name="domain" placeholder="smith.ad53app.com"><button style="margin-top:12px">Add portal</button></form></section><script>function regen(s){{let a=new Uint8Array(24);crypto.getRandomValues(a);document.querySelector(`[name="${{s}}_upload_token"]`).value=[...a].map(x=>x.toString(16).padStart(2,'0')).join('')}}function qrLink(el,s){{let domain=document.querySelector(`[name="${{s}}_domains"]`).value.split(',')[0].trim();el.href=`/admin/qr/${{encodeURIComponent(s)}}${{domain?'?domain='+encodeURIComponent(domain):''}}`}}</script></main></body></html>'''
 
-LOGIN=f'''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>{ACSS}</style></head><body><main class="shell" style="max-width:430px;padding-top:12vh"><section class="panel"><h1>Admin login</h1><form method="post" action="/admin/login"><label>Password</label><input type="password" name="password"><button style="width:100%;margin-top:14px">Sign in</button></form></section></main></body></html>'''
+LOGIN=f'''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Immich Upload Gateway · Admin</title>{branding_head("admin")}<style>{ACSS}</style></head><body><main class="shell" style="max-width:430px;padding-top:12vh"><section class="panel"><h1>{branding_art("admin")}Admin login</h1><form method="post" action="/admin/login"><label>Password</label><input type="password" name="password"><button style="width:100%;margin-top:14px">Sign in</button></form></section></main></body></html>'''
 
 
 def updater_status():
@@ -518,7 +537,7 @@ def updates_page(status):
     button='<button class="primary" onclick="installUpdate()">Install update</button>' if available and not running else ''
     log=e(status.get('last_log',''))
     err=e(status.get('error',''))
-    return f'''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>{ACSS}</style>{'<meta http-equiv="refresh" content="4">' if running else ''}</head><body><main class="shell"><div class="top"><h1>Updates</h1><span class="muted">Immich Upload Gateway</span></div>{nav()}<section class="panel"><h2>Gateway</h2><p>Installed: <strong>{e(current)}</strong><br>Latest on GitHub: <strong>{e(latest)}</strong></p>{state}{f'<p class="bad">{err}</p>' if err else ''}<div class="actions"><button onclick="location.reload()">Check for updates</button>{button}</div></section>{f'<section class="panel" style="margin-top:17px"><h2>Last updater log</h2><div class="code">{log}</div></section>' if log else ''}<script>async function installUpdate(){{if(!confirm('Install the latest Immich Upload Gateway update? Existing /config data will be preserved and the updater will roll back if the new gateway fails its health check.'))return;let r=await fetch('/admin/updates/install',{{method:'POST'}});let j=await r.json();alert(j.message||'Update started');location.reload();}}</script></main></body></html>'''
+    return f'''<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Immich Upload Gateway · Admin</title>{branding_head("admin")}<style>{ACSS}</style>{'<meta http-equiv="refresh" content="4">' if running else ''}</head><body><main class="shell"><div class="top"><h1>{branding_art("admin")}Updates</h1><span class="muted">Immich Upload Gateway</span></div>{nav()}<section class="panel"><h2>Gateway</h2><p>Installed: <strong>{e(current)}</strong><br>Latest on GitHub: <strong>{e(latest)}</strong></p>{state}{f'<p class="bad">{err}</p>' if err else ''}<div class="actions"><button onclick="location.reload()">Check for updates</button>{button}</div></section>{f'<section class="panel" style="margin-top:17px"><h2>Last updater log</h2><div class="code">{log}</div></section>' if log else ''}<script>async function installUpdate(){{if(!confirm('Install the latest Immich Upload Gateway update? Existing /config data will be preserved and the updater will roll back if the new gateway fails its health check.'))return;let r=await fetch('/admin/updates/install',{{method:'POST'}});let j=await r.json();alert(j.message||'Update started');location.reload();}}</script></main></body></html>'''
 
 @app.get('/health')
 def health():
@@ -679,7 +698,7 @@ def home(r:Request):
     c=load(); slug,p=portal_for_host(c,host_without_port(r))
     if slug:
         return HTMLResponse(portal_page(slug,p))
-    return HTMLResponse("<h2 style='font-family:system-ui'>Use the private upload link, custom portal domain or QR code you were given.</h2>")
+    return HTMLResponse("<!doctype html><html><head><title>Immich Upload Gateway</title>"+branding_head("personal")+"</head><body><h2 style='font-family:system-ui'>"+branding_art("personal")+"Use the private upload link, custom portal domain or QR code you were given.</h2></body></html>")
 
 @app.get('/{slug}')
 def portal_by_slug(slug:str,r:Request,t:str=''):
