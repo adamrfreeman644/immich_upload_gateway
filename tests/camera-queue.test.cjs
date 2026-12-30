@@ -5,7 +5,11 @@ const {execFileSync} = require('node:child_process');
 const {webcrypto} = require('node:crypto');
 const {JSDOM} = require('jsdom');
 const {IDBFactory, IDBObjectStore} = require('fake-indexeddb');
-const template = execFileSync('python', ['-c', 'import app; print(app.portal_page("work", {"upload_token":"test", "name":"Test"}))'], {encoding:'utf8'});
+// Respect a developer's selected Python environment and prevent this fixture from
+// creating or reading the application's persistent session-secret file.
+const template = execFileSync(process.env.PYTHON || 'python', ['-c', 'import app; print(app.portal_page("work", {"upload_token":"test", "name":"Test"}))'], {
+  encoding:'utf8', env:{...process.env, SESSION_SECRET:'camera-queue-test-only-session-secret'}
+});
 const script = [...template.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
 const pause = () => new Promise(resolve => setTimeout(resolve,10));
 async function until(check) { for(let i=0;i<200;i++) { if(await check()) return; await pause(); } throw new Error('Condition timed out'); }
